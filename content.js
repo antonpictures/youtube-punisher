@@ -66,6 +66,10 @@
       if (contentTime === null && lastKnownTime > 0) contentTime = lastKnownTime;
       const v0 = document.querySelector('video');
       if (contentTime === null && v0 && v0.currentTime > 0) contentTime = Math.floor(v0.currentTime);
+      // Never save a timestamp at the very end — seeking there looks like a bug.
+      if (contentTime !== null && v0 && v0.duration && isFinite(v0.duration) && contentTime > v0.duration - 10) {
+        contentTime = 0;
+      }
     }
 
     const v = document.querySelector('video');
@@ -171,8 +175,12 @@
     const savedState = retryState.read(adInfo.videoId);
     // On a repeated pre-roll page the video element may expose the ad's time,
     // not the content time. Keep the last known content position instead.
-    const t = savedState.playbackTime ?? adInfo.videoTime;
+    let t = savedState.playbackTime ?? adInfo.videoTime;
     const vid = adInfo.videoId;
+    if (t !== null && t > 0) {
+      const v0 = document.querySelector('video');
+      if (v0 && v0.duration && isFinite(v0.duration) && t > v0.duration - 10) t = 0;
+    }
 
     if (savedState.reloadCount < MAX_RELOADS) {
       const state = retryState.recordReload(vid, t);
@@ -224,6 +232,7 @@
     }
   });
 
+  
   // ---- Post-reload: seek to saved time ----
   let restoreAttempt = null;
 
@@ -231,34 +240,56 @@
   // when the player has not mounted yet, and never seek during a known ad.
   function checkContentPlayback() {
     if (reloadPending) return;
+
     const videoId = currentVideoId();
     const state = retryState.read(videoId);
     if (!state.reloadCount) return;
 
     const v = document.querySelector('video');
     if (!v || v.readyState < 2) return;
-    const t = state.playbackTime;
+
+    let t = state.playbackTime;
+
+    // Reset timestamps near the end of the content video.
+    if (t !== null && v.duration && isFinite(v.duration)
+        && t > v.duration - 10) {
+      LOG('Saved time', t, 'is at the end — starting from 0 instead');
+      t = 0;
+    }
+
     const restored = t !== null && Math.abs(v.currentTime - t) <= 3;
+
     if (t !== null && !restored) {
       if (restoreAttempt?.videoId !== videoId || restoreAttempt.video !== v) {
         restoreAttempt = { videoId, video: v, count: 0, nextAt: 0 };
       }
+
       const now = Date.now();
       if (now < restoreAttempt.nextAt) return;
+
       if (restoreAttempt.count < 5) {
         restoreAttempt.count++;
         restoreAttempt.nextAt = now + 1500;
+
+        LOG('Restoring playback to', t, 's (attempt',
+            restoreAttempt.count, ')');
+
         try {
           const player = document.querySelector('#movie_player');
-          if (typeof player?.seekTo === 'function') player.seekTo(t, true);
+          if (typeof player?.seekTo === 'function') {
+            player.seekTo(t, true);
+          }
         } catch (e) {}
+
         try { v.currentTime = t; } catch (e) {}
+
         v.play().catch(() => {});
         return;
       }
     }
 
     if (!YTAdReloaderRetryState.isSuccessfulPlayback(v)) return;
+
     restoreAttempt = null;
     retryState.reset(videoId);
     LOG('Content playback confirmed — reset retry state');
@@ -266,13 +297,15 @@
     if (restored) {
       try {
         const clean = new URL(location.href);
-        if (clean.searchParams.get('t') === t + 's') {
+        if (clean.searchParams.get('t') === state.playbackTime + 's') {
           clean.searchParams.delete('t');
           history.replaceState(null, '', clean.toString());
+          LOG('Cleaned t= from URL');
         }
       } catch (e) {}
     }
   }
+
 
   // ---- Main loop ----
   function init() {
