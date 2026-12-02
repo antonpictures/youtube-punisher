@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
   "name": "🎯 YouTube Ad Punisher",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "Auto-reloads YouTube pages when an ad plays, preserving your playback position. Punish the ads.",
   "permissions": [
-    "storage",
-    "tabs"
+    "storage"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",

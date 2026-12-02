@@ -52,7 +52,7 @@ Ad detected → Capture timestamp → Reload page → Auto-seek to timestamp →
 - ✅ **Ad history database** — every ad logged with advertiser, duration, skip text, video, and timestamp
 - ✅ **Export** — JSON or CSV download of all collected ad data
 - ✅ **Popup viewer** — click the extension icon to see stats, top advertisers, and full history
-- ✅ **No permissions abuse** — only `storage` and `tabs`, only on YouTube domains
+- ✅ **Minimal permissions** — only `storage`, plus access to YouTube domains
 
 ## Install
 
@@ -108,13 +108,15 @@ If millions of users did this, each reload = a full page load = server request. 
 
 ## Comparison with Other Tools
 
-| Tool | How it works | Reloads? | Collects data? |
+| Tool | How it works | Reloads? | Local ad log? |
 |---|---|---|---|
 | **uBlock Origin** | Blocks ad network requests | No | No |
 | **SponsorBlock** | Skips sponsored segments in videos | No | No |
 | **Enhancer for YouTube** | Auto-clicks "Skip Ad" button | No | No |
 | **🎯 YouTube Ad Punisher** | Detects ad → reloads → seeks to timestamp | Yes | Yes |
 | **Popup blockers** | Block `window.open()` popups | No | No |
+
+"Local ad log" means the ad history is stored only in your own browser — nothing is sent to the developer or any server, and no personal data is collected.
 
 **Best combo:** uBlock Origin (blocks most ads) + 🎯 YouTube Ad Punisher (catches the ones that slip through and logs them) + SponsorBlock (skips sponsor reads). They don't conflict.
 
