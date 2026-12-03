@@ -213,24 +213,16 @@
         reloadPending = false;
         reloadCount = 0;
         try { sessionStorage.setItem('yt-ad-reloader-reloadts', String(Date.now())); } catch (e) {}
-        setTimeout(() => { if (!isAdPlaying()) handleAd(); }, 1000);
+        setTimeout(tick, 1000);
       }); } catch (e) {
         LOG('sendMessage error:', e);
         reloadPending = false;
       }
     } else {
-      // Strategy 3: Redirect to yout-ube.com
-      if (vid) {
-        const youtUrl = 'https://www.yout-ube.com/watch?v=' + vid + (t > 0 ? '&t=' + t + 's' : '') + '&loop=0&autoplay=1';
-        LOG('All strategies exhausted, redirecting to yout-ube.com:', youtUrl);
-        saveAdEvent({ ...adInfo, action: 'redirected_to_yout_ube', reloadedAt: Date.now() });
-        reloadPending = true;
-        location.replace(youtUrl);
-      } else {
-        LOG('No video ID, waiting for ad to finish');
-        reloadPending = false;
-        reloadCount = 0;
-      }
+      // Strategy 3 removed: upstream redirected to lookalike domain yout-ube.com. Just wait out the ad.
+      LOG('All strategies exhausted, waiting for ad to finish');
+      reloadPending = false;
+      reloadCount = 0;
     }
   }
 
@@ -245,7 +237,7 @@
     if (document.visibilityState === 'visible') {
       reloadCount = 0;
       LOG('Tab visible again — reset reload counter');
-      setTimeout(() => { if (!isAdPlaying()) handleAd(); }, 500);
+      setTimeout(tick, 500);
     }
   });
 
@@ -307,18 +299,40 @@
     } catch (e) { LOG('restore error', e); }
   }
 
+  // ---- Skip: jump the ad to its end and click Skip ----
+  // Reloading alone just gets the same pre-roll again, so reload is now the
+  // fallback for an ad that survives SKIP_GRACE of skipping.
+  const SKIP_GRACE = 5000;
+  let adSince = 0;
+
+  function skipAd() {
+    const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+    if (skip) skip.click();
+    // Only the ad's video: content video never sits under .ad-showing.
+    const v = document.querySelector('.ad-showing video');
+    if (v && isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) {
+      v.currentTime = v.duration;
+    }
+  }
+
+  function tick() {
+    if (!isAdPlaying()) { adSince = 0; return; }
+    if (!adSince) {
+      adSince = Date.now();
+      saveAdEvent({ ...captureAdInfo(), action: 'skipped', reloadedAt: Date.now() });
+    }
+    skipAd();
+    if (Date.now() - adSince > SKIP_GRACE) handleAd();
+  }
+
   // ---- Main loop ----
   function init() {
     restoreAfterReload();
 
-    const observer = new MutationObserver(() => {
-      if (isAdPlaying()) handleAd();
-    });
+    const observer = new MutationObserver(tick);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 
-    setInterval(() => {
-      if (isAdPlaying()) handleAd();
-    }, CHECK_INTERVAL);
+    setInterval(tick, CHECK_INTERVAL);
 
     LOG('Initialized. Watching for ads...');
   }
