@@ -6,14 +6,51 @@
   const MAX_HISTORY = 1000;
 
   // ---- Ad detection ----
+  function isVisible(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const s = getComputedStyle(el);
+    return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+  }
+
+  // YouTube "Ad Survey" — silent interactive overlay (checkboxes / Skip survey).
+  // It does NOT set .ad-showing and has no skip-ad button, so it used to slip through.
+  function surveyRoot() {
+    const nodes = document.querySelectorAll(
+      '.ytp-ad-survey, .ytp-ad-survey-questions, .ytp-ad-survey-question, .ytp-ad-survey-title, [class*="ytp-ad-survey"]'
+    );
+    for (const n of nodes) if (isVisible(n)) return n;
+    return null;
+  }
+
+  function isSurveyAd() {
+    return surveyRoot() !== null;
+  }
+
+  function findSurveySkipButton() {
+    const direct = document.querySelector(
+      '.ytp-ad-survey-skip-button, .ytp-ad-survey-skip, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button'
+    );
+    if (direct && isVisible(direct)) return direct;
+    const buttons = document.querySelectorAll('button, [role="button"]');
+    for (const b of buttons) {
+      if (!isVisible(b)) continue;
+      const txt = (b.textContent || '').trim().toLowerCase();
+      if (txt === 'skip survey' || txt === 'skip ad' || txt === 'skip ads') return b;
+    }
+    return null;
+  }
+
   function isAdPlaying() {
     const player = document.querySelector('.html5-video-player');
     if (!player) return false;
     if (player.classList.contains('ad-showing')) return true;
+    if (isSurveyAd()) return true;
     const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
-    if (skipBtn && skipBtn.offsetParent !== null) return true;
-    const adOverlay = document.querySelector('.ytp-ad-overlay-container .ytp-ad-text, .ytp-ad-player-overlay, .ytp-ad-preview-container');
-    if (adOverlay && adOverlay.offsetParent !== null) return true;
+    if (skipBtn && isVisible(skipBtn)) return true;
+    const adOverlay = document.querySelector('.ytp-ad-overlay-container .ytp-ad-text, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-image-overlay, .ytp-ad-overlay-slot');
+    if (adOverlay && isVisible(adOverlay)) return true;
     return false;
   }
 
@@ -84,6 +121,9 @@
     }
 
     const advSelectors = [
+      '.ytp-ad-survey-title',
+      '.ytp-ad-survey-question-title',
+      '.ytp-ad-survey-question-text',
       '.ytp-ad-player-overlay-layout__advertiser',
       '.ytp-ad-text',
       '.ytp-ad-preview-text',
@@ -98,7 +138,13 @@
       }
     }
 
-    const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+    if (isSurveyAd()) {
+      info.adType = 'survey';
+      const q = document.querySelector('.ytp-ad-survey-question-text, .ytp-ad-survey-question-title, .ytp-ad-survey-question');
+      if (q && q.textContent.trim()) info.surveyQuestion = q.textContent.trim().slice(0, 200);
+    }
+
+    const skipBtn = findSurveySkipButton();
     if (skipBtn) {
       info.skipAvailable = true;
       info.skipButtonText = skipBtn.textContent.trim().slice(0, 50);
@@ -174,7 +220,19 @@
     lastAdCheck = now;
 
     const adInfo = captureAdInfo();
-    LOG('Ad detected!', adInfo.advertiser, 'videoTime:', adInfo.videoTime);
+    LOG('Ad detected!', adInfo.adType || 'video', adInfo.advertiser, 'videoTime:', adInfo.videoTime);
+
+    // Silent survey ads: dismiss via "Skip survey" instead of reloading —
+    // a reload just re-serves the survey and loses the playback position.
+    if (isSurveyAd()) {
+      const surveyBtn = findSurveySkipButton();
+      if (surveyBtn) {
+        LOG('Survey ad — clicking skip:', surveyBtn.textContent.trim());
+        saveAdEvent({ ...adInfo, action: 'skipped_survey', reloadedAt: Date.now() });
+        try { surveyBtn.click(); } catch (e) { LOG('survey skip click failed', e); }
+        return;
+      }
+    }
 
     let t = adInfo.videoTime;
     const vid = adInfo.videoId;

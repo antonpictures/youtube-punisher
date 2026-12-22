@@ -18,6 +18,18 @@ Ad density on YouTube is channel-dependent and changes over time — some channe
 
 🎯 YouTube Ad Punisher automates this: the moment an ad appears, it captures your exact playback timestamp, reloads the page, and YouTube auto-seeks back to where you were. No ads. No waiting. No skip button hunting.
 
+## 🆕 What's New in 1.8.4
+
+**Silent survey ads are now caught and dismissed.**
+
+YouTube's interactive Ad Survey overlays (the silent check-box page that asks "Which of these brands have you seen online video advertising for recently?") don't set `.ad-showing`, have no video/sound, and show a **"Skip survey"** button instead of the usual Skip Ad button — so 1.8.3 let them sit on screen for 22+ seconds.
+
+In 1.8.4:
+- Detects survey overlays (`.ytp-ad-survey*`) and other silent overlay/image ads
+- Uses fixed-position-safe visibility checks (old `offsetParent` check missed fixed overlays)
+- **Clicks "Skip survey" automatically** instead of reloading — no lost playback position, no survey re-served
+- Logs the survey question and records action `skipped_survey` in ad history (popup badge: *survey skipped*)
+
 ## Tips
 
 - **Auto escape:** after 3 reloads, the extension automatically switches to a helper tab for 4 seconds (George's discovery, now automated), then switches back. No manual tab switching needed.
@@ -38,7 +50,7 @@ Ad detected → Capture timestamp → Reload page → Auto-seek to timestamp →
 1. **Reload** (primary) — reloads the page 1-3 times. YouTube re-evaluates ad serving on each reload; after 1-2 cycles the ad slot is empty and the video plays clean. Timestamp is preserved via `&t=Xs` URL param + JS seek.
 2. **yout-ube.com redirect** (fallback) — if reloads don't clear the ad after 3 attempts, redirects to `yout-ube.com` (an ad-free YouTube mirror). The URL includes `&loop=0` to prevent the infinite replay issue that the mirror has by default.
 
-1. **Detect** — watches for `.ad-showing` class, skip buttons, and ad overlays (every 500ms + MutationObserver)
+1. **Detect** — watches for `.ad-showing` class, skip buttons, ad overlays, and silent survey ads (every 150ms + MutationObserver)
 2. **Capture** — grabs `video.currentTime` and saves it to sessionStorage
 3. **Reload** — `location.replace()` with `&t=Xs` in the URL
 4. **Restore** — YouTube auto-seeks to the timestamp; playback resumes
@@ -49,6 +61,7 @@ Ad detected → Capture timestamp → Reload page → Auto-seek to timestamp →
 - ✅ **Zero ads** — reloads until the ad is gone (usually 1-2 cycles)
 - ✅ **Timestamp preserved** — never lose your place in the video
 - ✅ **Live streams** — plain reload (no timestamp to preserve)
+- ✅ **Silent survey ads** — auto-clicks "Skip survey" on interactive ad surveys (1.8.4)
 - ✅ **Ad history database** — every ad logged with advertiser, duration, skip text, video, and timestamp
 - ✅ **Export** — JSON or CSV download of all collected ad data
 - ✅ **Popup viewer** — click the extension icon to see stats, top advertisers, and full history
@@ -91,7 +104,7 @@ Every ad YouTube serves you is recorded:
 | Video time | Your playback position before reload |
 | Ad duration | Length of the ad |
 | Skip text | "Skip Ad" button text (if available) |
-| Action | Reloaded or skipped |
+| Action | Reloaded, skipped, or survey skipped |
 
 Export as **JSON** or **CSV** from the popup. Data stays local — nothing is sent anywhere.
 

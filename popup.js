@@ -33,7 +33,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const adv = e.advertiser || 'Unknown advertiser';
         const badge = e.action === 'reloaded'
           ? '<span class="badge reload">reloaded</span>'
-          : '<span class="badge skip">skipped</span>';
+          : e.action === 'skipped_survey'
+            ? '<span class="badge skip">survey skipped</span>'
+            : '<span class="badge skip">skipped</span>';
         const meta = [];
         if (e.videoTime !== null) meta.push(`at ${e.videoTime}s`);
         if (e.adDuration) meta.push(`${e.adDuration}s ad`);
