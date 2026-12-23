@@ -127,7 +127,7 @@ If millions of users did this, each reload = a full page load = server request. 
 | **SponsorBlock** | Skips sponsored segments in videos | No | No |
 | **Enhancer for YouTube** | Auto-clicks "Skip Ad" button | No | No |
 | **🎯 YouTube Ad Punisher** | Detects ad → reloads → seeks to timestamp | Yes | Yes |
-| **Popup blockers** | Block `window.open()` popups | No | No |
+| **Popup blockers** | Blocks `window.open()` popups | No | No |
 
 "Local ad log" means the ad history is stored only in your own browser — nothing is sent to the developer or any server, and no personal data is collected.
 
