@@ -94,7 +94,7 @@ Ad metadata (advertiser, video title, playback timestamp, ad duration) is stored
 - **Keep it** (current v1.8.1, tested working) — include the "ad-free mirror" line in the description, as above, so the behavior is disclosed.
 - **Remove it for store submission** — delete the redirect block, rebuild the zip, describe only the reload + tab-switch strategies. Safer for approval. Tell me and I'll build a store-safe zip.
 
-The extension name "Punisher" and "Punish the ads" phrasing is fine, but "Punish" could read as aggressive to a reviewer. A neutral alternative name is "YouTube Ad Skipper by Reload" if you want maximum approval odds.
+The extension name "Punisher" and the "Punish the ads" phrasing are fine, but "Punish" could read as aggressive to a reviewer. A neutral alternative name is "YouTube Ad Skipper by Reload" if you want maximum approval odds.
 
 ---
 
