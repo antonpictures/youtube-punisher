@@ -32,7 +32,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const videoTitle = (e.videoTitle || 'Unknown video').slice(0, 60);
         const adv = e.advertiser || 'Unknown advertiser';
         const badge = e.action === 'reloaded'
-          ? '<span class="badge reload">reloaded</span>'
+          ? (e.trigger === 'cached_not_playing'
+            ? '<span class="badge reload">buffer reload</span>'
+            : '<span class="badge reload">reloaded</span>')
           : e.action === 'skipped_survey'
             ? '<span class="badge skip">survey skipped</span>'
             : '<span class="badge skip">skipped</span>';
@@ -68,7 +70,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('exportCsv').addEventListener('click', () => {
     chrome.storage.local.get('ad_history', (data) => {
       const history = data.ad_history || [];
-      const headers = ['timestamp', 'advertiser', 'videoTitle', 'videoId', 'videoTime', 'adDuration', 'action', 'pageUrl'];
+      const headers = ['timestamp', 'advertiser', 'videoTitle', 'videoId', 'videoTime', 'adDuration', 'action', 'trigger', 'pageUrl'];
       const rows = history.map(e => headers.map(h => {
         const v = e[h] !== undefined ? e[h] : '';
         return '"' + String(v).replace(/"/g, '""') + '"';
