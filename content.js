@@ -2,6 +2,8 @@
 (function () {
   'use strict';
 
+  // Firefox and Safari expose promise-based `browser`; Chrome only `chrome`.
+  const api = globalThis.browser ?? globalThis.chrome;
   const LOG = (...a) => console.log('[YT-AdReloader]', ...a);
   const MAX_HISTORY = 1000;
 
@@ -181,16 +183,14 @@
   }
 
   // ---- Save to history ----
-  function saveAdEvent(event) {
+  async function saveAdEvent(event) {
     try {
-      chrome.storage.local.get('ad_history', (data) => {
-        const history = data.ad_history || [];
-        history.unshift(event);
-        if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
-        chrome.storage.local.set({ ad_history: history }, () => {
-          LOG('Saved ad event. Total:', history.length);
-        });
-      });
+      const data = await api.storage.local.get('ad_history');
+      const history = data.ad_history || [];
+      history.unshift(event);
+      if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+      await api.storage.local.set({ ad_history: history });
+      LOG('Saved ad event. Total:', history.length);
     } catch (e) {
       LOG('Storage error:', e);
     }
@@ -395,32 +395,24 @@
       LOG('Max reloads reached — auto tab-switch escape');
       saveAdEvent({ ...adInfo, action: 'auto_tab_switch', reloadedAt: Date.now() });
       reloadPending = true;
-      try { chrome.runtime.sendMessage({ type: 'escape-loop' }, (resp) => {
-        LOG('Tab-switch done:', resp);
-        reloadPending = false;
-        reloadCount = 0;
-        try { sessionStorage.setItem('yt-ad-reloader-reloadts', String(Date.now())); } catch (e) {}
-        markTabWake('tab-switch escape');
-        setTimeout(() => {
-          if (isAdPlaying()) handleAd('ad');
-        }, 1000);
-      }); } catch (e) {
-        LOG('sendMessage error:', e);
-        reloadPending = false;
-      }
+      Promise.resolve()
+        .then(() => api.runtime.sendMessage({ type: 'escape-loop' }))
+        .then((resp) => {
+          LOG('Tab-switch done:', resp);
+          reloadPending = false;
+          reloadCount = 0;
+          try { sessionStorage.setItem('yt-ad-reloader-reloadts', String(Date.now())); } catch (e) {}
+          markTabWake('tab-switch escape');
+          setTimeout(tick, 1000);
+        }, (e) => {
+          LOG('sendMessage error:', e);
+          reloadPending = false;
+        });
     } else {
-      // Strategy 3: Redirect to yout-ube.com
-      if (vid) {
-        const youtUrl = 'https://www.yout-ube.com/watch?v=' + vid + (t > 0 ? '&t=' + t + 's' : '') + '&loop=0&autoplay=1';
-        LOG('All strategies exhausted, redirecting to yout-ube.com:', youtUrl);
-        saveAdEvent({ ...adInfo, action: 'redirected_to_yout_ube', reloadedAt: Date.now() });
-        reloadPending = true;
-        location.replace(youtUrl);
-      } else {
-        LOG('No video ID, waiting for ad to finish');
-        reloadPending = false;
-        reloadCount = 0;
-      }
+      // Strategy 3 removed: upstream redirected to lookalike domain yout-ube.com. Just wait out the ad.
+      LOG('All strategies exhausted, waiting for ad to finish');
+      reloadPending = false;
+      reloadCount = 0;
     }
   }
 
@@ -438,9 +430,7 @@
       reloadCount = 0;
       markTabWake('tab visible');
       startBufferWatch('page visit');
-      setTimeout(() => {
-        if (isAdPlaying()) handleAd('ad');
-      }, 500);
+      setTimeout(tick, 500);
     }
   });
 
@@ -517,22 +507,47 @@
     } catch (e) { LOG('restore error', e); }
   }
 
+  // ---- Skip: jump the ad to its end and click Skip ----
+  // Reloading alone just gets the same pre-roll again, so reload is now the
+  // fallback for an ad that survives SKIP_GRACE of skipping.
+  const SKIP_GRACE = 5000;
+  let adSince = 0;
+
+  function skipAd() {
+    // Also finds a survey ad's "Skip survey" button.
+    const skip = findSurveySkipButton();
+    if (skip) skip.click();
+    // Only the ad's video: content video never sits under .ad-showing.
+    const v = document.querySelector('.ad-showing video');
+    if (v && isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) {
+      v.currentTime = v.duration;
+    }
+  }
+
+  function tick() {
+    if (!isAdPlaying()) {
+      adSince = 0;
+      checkCachedButNotPlaying();
+      return;
+    }
+    if (!adSince) {
+      adSince = Date.now();
+      saveAdEvent({ ...captureAdInfo(), action: isSurveyAd() ? 'skipped_survey' : 'skipped', reloadedAt: Date.now() });
+    }
+    skipAd();
+    if (Date.now() - adSince > SKIP_GRACE) handleAd('ad');
+  }
+
   // ---- Main loop ----
   function init() {
     if (document.wasDiscarded) markTabWake('discarded-tab restore');
     startBufferWatch('page load');
     restoreAfterReload();
 
-    const observer = new MutationObserver(() => {
-      if (isAdPlaying()) handleAd('ad');
-      else checkCachedButNotPlaying();
-    });
+    const observer = new MutationObserver(tick);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 
-    setInterval(() => {
-      if (isAdPlaying()) handleAd('ad');
-      else checkCachedButNotPlaying();
-    }, CHECK_INTERVAL);
+    setInterval(tick, CHECK_INTERVAL);
 
     LOG('Initialized. Watching for ads and cached-but-not-playing stalls...');
   }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "🎯 YouTube Ad Punisher",
-  "version": "1.9.0",
-  "description": "Auto-reloads YouTube pages when an ad plays or a fake buffer stall blocks playback, preserving your position. Punish the ads.",
+  "version": "1.10.0",
+  "description": "Skips YouTube ads, reloads past ones that won't skip and fake buffer stalls, and keeps your place. Punish the ads.",
   "permissions": [
     "storage"
   ],
@@ -35,12 +35,27 @@
     }
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ]
   },
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtube-punisher@nulljosh",
+      "strict_min_version": "121.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "121.0"
+    }
   }
 }

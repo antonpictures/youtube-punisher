@@ -10,10 +10,10 @@
 
 Traditional ad blockers get detected by YouTube, and the skip button takes a few seconds to appear. YouTube Ad Punisher takes a simpler route: **reload the page**. It saves your timestamp, reloads, and puts you back where you were.
 
-- **Video ads:** detects `.ad-showing` / ad overlays and reloads with your timestamp saved.
+- **Video ads:** jumps the ad to its end and clicks Skip. If it survives 5 seconds, reloads with your timestamp saved.
 - **Silent survey ads:** clicks **Skip survey** instead of reloading.
 - **Fake buffer / anti-adblock stalls:** if YouTube leaves the spinner up even though the video is cached enough to play, auto-reloads to bypass the stall.
-- **Fallbacks:** after 3 reloads it switches tabs briefly, then redirects to `yout-ube.com` if needed.
+- **Fallbacks:** after 3 reloads it switches tabs briefly, then waits the ad out.
 - **Local history:** logs ads and reloads with advertiser, video, time and action. Export JSON/CSV from the popup. Nothing leaves your machine.
 
 ## Install
@@ -24,13 +24,16 @@ Traditional ad blockers get detected by YouTube, and the skip button takes a few
 3. **Load unpacked** → choose the `youtube-punisher` folder
 4. Open YouTube. That's it.
 
-### Safari (experimental)
-Safari needs the AppleScript overlay helper:
-1. Safari → Settings → Advanced → **Show Develop menu**
-2. On a YouTube page, run `./yt-ad-watch.sh` in Terminal
+### Firefox
+Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → choose `manifest.json`. Firefox removes it on quit unless the zip is signed through addons.mozilla.org.
+
+### Safari (macOS)
+`./build.sh safari` builds the app with only the Xcode Command Line Tools and installs it to `~/Applications`. Tick the extension in Safari → Settings → Extensions, then allow youtube.com under Websites. It signs with your Apple Development certificate if you have one; otherwise enable **Allow unsigned extensions** in the Developer tab (Safari resets that on quit).
+
+The older AppleScript helper (`yt-ad-watch.sh`) still works too.
 
 ### Zip
-Grab the latest release from [Releases](https://github.com/antonpictures/youtube-punisher/releases), unzip, and load it unpacked.
+`./build.sh zip`, or grab the latest release from [Releases](https://github.com/antonpictures/youtube-punisher/releases).
 
 ## Permissions
 
