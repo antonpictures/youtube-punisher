@@ -2,18 +2,57 @@
 (function () {
   'use strict';
 
+  // Firefox and Safari expose promise-based `browser`; Chrome only `chrome`.
+  const api = globalThis.browser ?? globalThis.chrome;
   const LOG = (...a) => console.log('[YT-AdReloader]', ...a);
   const MAX_HISTORY = 1000;
 
   // ---- Ad detection ----
+  function isVisible(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const s = getComputedStyle(el);
+    return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+  }
+
+  // YouTube "Ad Survey" — silent interactive overlay (checkboxes / Skip survey).
+  // It does NOT set .ad-showing and has no skip-ad button, so it used to slip through.
+  function surveyRoot() {
+    const nodes = document.querySelectorAll(
+      '.ytp-ad-survey, .ytp-ad-survey-questions, .ytp-ad-survey-question, .ytp-ad-survey-title, [class*="ytp-ad-survey"]'
+    );
+    for (const n of nodes) if (isVisible(n)) return n;
+    return null;
+  }
+
+  function isSurveyAd() {
+    return surveyRoot() !== null;
+  }
+
+  function findSurveySkipButton() {
+    const direct = document.querySelector(
+      '.ytp-ad-survey-skip-button, .ytp-ad-survey-skip, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button'
+    );
+    if (direct && isVisible(direct)) return direct;
+    const buttons = document.querySelectorAll('button, [role="button"]');
+    for (const b of buttons) {
+      if (!isVisible(b)) continue;
+      const txt = (b.textContent || '').trim().toLowerCase();
+      if (txt === 'skip survey' || txt === 'skip ad' || txt === 'skip ads') return b;
+    }
+    return null;
+  }
+
   function isAdPlaying() {
     const player = document.querySelector('.html5-video-player');
     if (!player) return false;
     if (player.classList.contains('ad-showing')) return true;
+    if (isSurveyAd()) return true;
     const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
-    if (skipBtn && skipBtn.offsetParent !== null) return true;
-    const adOverlay = document.querySelector('.ytp-ad-overlay-container .ytp-ad-text, .ytp-ad-player-overlay, .ytp-ad-preview-container');
-    if (adOverlay && adOverlay.offsetParent !== null) return true;
+    if (skipBtn && isVisible(skipBtn)) return true;
+    const adOverlay = document.querySelector('.ytp-ad-overlay-container .ytp-ad-text, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-image-overlay, .ytp-ad-overlay-slot');
+    if (adOverlay && isVisible(adOverlay)) return true;
     return false;
   }
 
@@ -28,8 +67,10 @@
     }
     const vid = new URLSearchParams(location.search).get('v');
     if (vid && vid !== lastKnownVid) {
+      const switchedVideo = lastKnownVid !== null;
       lastKnownVid = vid;
       lastKnownTime = 0;   // never carry a position across videos
+      if (switchedVideo) startBufferWatch('new video');
     }
   }, 500);
 
@@ -84,6 +125,9 @@
     }
 
     const advSelectors = [
+      '.ytp-ad-survey-title',
+      '.ytp-ad-survey-question-title',
+      '.ytp-ad-survey-question-text',
       '.ytp-ad-player-overlay-layout__advertiser',
       '.ytp-ad-text',
       '.ytp-ad-preview-text',
@@ -98,7 +142,13 @@
       }
     }
 
-    const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+    if (isSurveyAd()) {
+      info.adType = 'survey';
+      const q = document.querySelector('.ytp-ad-survey-question-text, .ytp-ad-survey-question-title, .ytp-ad-survey-question');
+      if (q && q.textContent.trim()) info.surveyQuestion = q.textContent.trim().slice(0, 200);
+    }
+
+    const skipBtn = findSurveySkipButton();
     if (skipBtn) {
       info.skipAvailable = true;
       info.skipButtonText = skipBtn.textContent.trim().slice(0, 50);
@@ -133,16 +183,14 @@
   }
 
   // ---- Save to history ----
-  function saveAdEvent(event) {
+  async function saveAdEvent(event) {
     try {
-      chrome.storage.local.get('ad_history', (data) => {
-        const history = data.ad_history || [];
-        history.unshift(event);
-        if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
-        chrome.storage.local.set({ ad_history: history }, () => {
-          LOG('Saved ad event. Total:', history.length);
-        });
-      });
+      const data = await api.storage.local.get('ad_history');
+      const history = data.ad_history || [];
+      history.unshift(event);
+      if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+      await api.storage.local.set({ ad_history: history });
+      LOG('Saved ad event. Total:', history.length);
     } catch (e) {
       LOG('Storage error:', e);
     }
@@ -166,7 +214,129 @@
     return false;
   }
 
-  function handleAd() {
+  function getMainVideo() {
+    return document.querySelector('#movie_player video.html5-main-video')
+      || document.querySelector('#movie_player video')
+      || document.querySelector('video.html5-main-video');
+  }
+
+  function bufferedAhead(v) {
+    const t = v.currentTime || 0;
+    try {
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (v.buffered.start(i) <= t + 0.25 && v.buffered.end(i) > t) {
+          return v.buffered.end(i) - t;
+        }
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function hasEnoughToPlay(v) {
+    if (!v) return false;
+    if (v.readyState >= 3) return true; // HAVE_FUTURE_DATA: enough to start
+    return bufferedAhead(v) >= 1;
+  }
+
+  function isUserPaused() {
+    const p = document.querySelector('.html5-video-player');
+    return !!(p && p.classList.contains('paused-mode'));
+  }
+
+  function isTryingToPlay() {
+    const p = document.querySelector('.html5-video-player');
+    if (!p) return false;
+    if (p.classList.contains('ended-mode') || p.classList.contains('unstarted-mode')) return false;
+    return p.classList.contains('playing-mode') || p.classList.contains('buffering-mode');
+  }
+
+  // Fake-buffer / anti-adblock: when YouTube detects an ad blocker it can leave
+  // the video on a fake loading screen even though enough is cached to play.
+  // Reloading bypasses that stall. Only watch right after the page loads or
+  // navigates to a new video: once playback is confirmed this check turns off,
+  // so seeking, paused frames, and real mid-video network buffers never trigger
+  // it. Ad detection (above) stays on for the whole session.
+  // Credit: Saduraku (https://github.com/Saduraku/youtube-punisher) proposed
+  // this in issue #4 and shared the first implementation.
+  const CACHED_PLAY_GRACE = 500;
+  const CACHED_PLAY_GRACE_RESUMED = 4000;
+  const TAB_WAKE_GRACE = 4000;
+  let bufferWatchActive = false;
+  let cacheStallArmed = false;
+  let cacheStallSince = 0;
+  let cacheStallTime = 0;
+  let cacheStallGrace = CACHED_PLAY_GRACE;
+  let tabWakeUntil = 0;
+
+  function resetCacheStall() {
+    cacheStallArmed = false;
+    cacheStallSince = 0;
+  }
+
+  function startBufferWatch(why) {
+    bufferWatchActive = true;
+    resetCacheStall();
+    LOG('Buffer watch on —', why);
+  }
+
+  function stopBufferWatch(why) {
+    if (!bufferWatchActive && !cacheStallArmed) return;
+    bufferWatchActive = false;
+    resetCacheStall();
+    LOG('Buffer watch off —', why);
+  }
+
+  function markTabWake(why) {
+    tabWakeUntil = Date.now() + TAB_WAKE_GRACE;
+    resetCacheStall();
+    LOG('Wake grace', TAB_WAKE_GRACE, 'ms —', why);
+  }
+
+  function recentlyWoke() {
+    return Date.now() < tabWakeUntil;
+  }
+
+  function isResumedPlayback(v) {
+    if (lastKnownTime > 1) return true;
+    if (v && v.currentTime > 1) return true;
+    try {
+      const tParam = new URLSearchParams(location.search).get('t');
+      if (tParam && parseInt(tParam, 10) > 1) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function checkCachedButNotPlaying() {
+    if (!bufferWatchActive) return;
+    if (reloadPending || recentlyReloaded() || recentlyWoke()) { resetCacheStall(); return; }
+    if (document.visibilityState !== 'visible') { resetCacheStall(); return; }
+    if (isAdPlaying()) { resetCacheStall(); return; }
+    if (isUserPaused() || !isTryingToPlay()) { resetCacheStall(); return; }
+
+    const v = getMainVideo();
+    if (!v || !hasEnoughToPlay(v)) { resetCacheStall(); return; }
+
+    if (!cacheStallArmed) {
+      cacheStallArmed = true;
+      cacheStallSince = Date.now();
+      cacheStallTime = v.currentTime;
+      cacheStallGrace = isResumedPlayback(v) ? CACHED_PLAY_GRACE_RESUMED : CACHED_PLAY_GRACE;
+      return;
+    }
+
+    if (v.currentTime > cacheStallTime + 0.05) {
+      stopBufferWatch('playback confirmed');
+      return;
+    }
+
+    if (Date.now() - cacheStallSince >= cacheStallGrace) {
+      LOG('Video cached but not playing after', cacheStallGrace, 'ms — forcing reload');
+      stopBufferWatch('reload');
+      handleAd('cached_not_playing');
+    }
+  }
+
+  function handleAd(trigger) {
     if (reloadPending) return;
     if (recentlyReloaded()) return;
     const now = Date.now();
@@ -174,7 +344,24 @@
     lastAdCheck = now;
 
     const adInfo = captureAdInfo();
-    LOG('Ad detected!', adInfo.advertiser, 'videoTime:', adInfo.videoTime);
+    adInfo.trigger = trigger || 'ad';
+    if (adInfo.trigger === 'cached_not_playing') {
+      LOG('Cached but not playing', 'videoTime:', adInfo.videoTime);
+    } else {
+      LOG('Ad detected!', adInfo.adType || 'video', adInfo.advertiser, 'videoTime:', adInfo.videoTime);
+    }
+
+    // Silent survey ads: dismiss via "Skip survey" instead of reloading —
+    // a reload just re-serves the survey and loses the playback position.
+    if (isSurveyAd()) {
+      const surveyBtn = findSurveySkipButton();
+      if (surveyBtn) {
+        LOG('Survey ad — clicking skip:', surveyBtn.textContent.trim());
+        saveAdEvent({ ...adInfo, action: 'skipped_survey', reloadedAt: Date.now() });
+        try { surveyBtn.click(); } catch (e) { LOG('survey skip click failed', e); }
+        return;
+      }
+    }
 
     let t = adInfo.videoTime;
     const vid = adInfo.videoId;
@@ -208,16 +395,19 @@
       LOG('Max reloads reached — auto tab-switch escape');
       saveAdEvent({ ...adInfo, action: 'auto_tab_switch', reloadedAt: Date.now() });
       reloadPending = true;
-      try { chrome.runtime.sendMessage({ type: 'escape-loop' }, (resp) => {
-        LOG('Tab-switch done:', resp);
-        reloadPending = false;
-        reloadCount = 0;
-        try { sessionStorage.setItem('yt-ad-reloader-reloadts', String(Date.now())); } catch (e) {}
-        setTimeout(tick, 1000);
-      }); } catch (e) {
-        LOG('sendMessage error:', e);
-        reloadPending = false;
-      }
+      Promise.resolve()
+        .then(() => api.runtime.sendMessage({ type: 'escape-loop' }))
+        .then((resp) => {
+          LOG('Tab-switch done:', resp);
+          reloadPending = false;
+          reloadCount = 0;
+          try { sessionStorage.setItem('yt-ad-reloader-reloadts', String(Date.now())); } catch (e) {}
+          markTabWake('tab-switch escape');
+          setTimeout(tick, 1000);
+        }, (e) => {
+          LOG('sendMessage error:', e);
+          reloadPending = false;
+        });
     } else {
       // Strategy 3 removed: upstream redirected to lookalike domain yout-ube.com. Just wait out the ad.
       LOG('All strategies exhausted, waiting for ad to finish');
@@ -231,14 +421,32 @@
     if (!isAdPlaying()) reloadCount = 0;
   }, 2000);
 
-  // When the tab regains focus after being backgrounded, reset the reload
-  // counter and re-evaluate.
+  // When the tab regains focus after being backgrounded / hibernated, reset
+  // the reload counter and re-evaluate ads only. Cached-not-playing must wait
+  // for the decoder to wake; a full buffer with a frozen playhead is normal
+  // for a few seconds after tab restore.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       reloadCount = 0;
-      LOG('Tab visible again — reset reload counter');
+      markTabWake('tab visible');
+      startBufferWatch('page visit');
       setTimeout(tick, 500);
     }
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted || document.wasDiscarded) {
+      markTabWake('bfcache/discard restore');
+      startBufferWatch('pageshow restore');
+    }
+  });
+
+  document.addEventListener('yt-navigate-finish', () => {
+    startBufferWatch('yt-navigate-finish');
+  });
+
+  window.addEventListener('popstate', () => {
+    startBufferWatch('popstate');
   });
 
   // ---- Post-reload: seek to saved time ----
@@ -306,7 +514,8 @@
   let adSince = 0;
 
   function skipAd() {
-    const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+    // Also finds a survey ad's "Skip survey" button.
+    const skip = findSurveySkipButton();
     if (skip) skip.click();
     // Only the ad's video: content video never sits under .ad-showing.
     const v = document.querySelector('.ad-showing video');
@@ -316,17 +525,23 @@
   }
 
   function tick() {
-    if (!isAdPlaying()) { adSince = 0; return; }
+    if (!isAdPlaying()) {
+      adSince = 0;
+      checkCachedButNotPlaying();
+      return;
+    }
     if (!adSince) {
       adSince = Date.now();
-      saveAdEvent({ ...captureAdInfo(), action: 'skipped', reloadedAt: Date.now() });
+      saveAdEvent({ ...captureAdInfo(), action: isSurveyAd() ? 'skipped_survey' : 'skipped', reloadedAt: Date.now() });
     }
     skipAd();
-    if (Date.now() - adSince > SKIP_GRACE) handleAd();
+    if (Date.now() - adSince > SKIP_GRACE) handleAd('ad');
   }
 
   // ---- Main loop ----
   function init() {
+    if (document.wasDiscarded) markTabWake('discarded-tab restore');
+    startBufferWatch('page load');
     restoreAfterReload();
 
     const observer = new MutationObserver(tick);
@@ -334,7 +549,7 @@
 
     setInterval(tick, CHECK_INTERVAL);
 
-    LOG('Initialized. Watching for ads...');
+    LOG('Initialized. Watching for ads and cached-but-not-playing stalls...');
   }
 
   if (document.readyState === 'loading') {
